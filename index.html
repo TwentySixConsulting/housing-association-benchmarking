@@ -89,6 +89,18 @@ tbody tr:hover { background: #f8fafc; }
 .chart-container { position: relative; width: 100%; }
 .chart-container.tall { height: 320px; }
 .chart-container.medium { height: 260px; }
+.hide-btn { padding: 2px 8px; font-size: 10px; border: 1px solid var(--border); background: var(--card); border-radius: 4px; cursor: pointer; color: var(--text-muted); white-space: nowrap; }
+.hide-btn:hover { background: var(--accent-light); color: var(--text); }
+tr.row-hidden td:not(.action-cell) { opacity: 0.4; }
+tr.row-hidden td.action-cell .hide-btn { background: var(--accent-light); color: var(--text); border-color: var(--accent); }
+.action-cell { width: 60px; text-align: center; padding: 2px 4px !important; }
+.title-option { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; }
+.except-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.3px; margin-top: 10px; margin-bottom: 4px; }
+.except-row { display: flex; gap: 4px; margin-top: 4px; }
+.except-row input { flex: 1; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; outline: none; }
+.except-row input:focus { border-color: var(--accent); }
+.except-remove { padding: 0 8px; background: var(--accent-light); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; color: var(--text-muted); font-size: 14px; line-height: 1; }
+.except-remove:hover { background: var(--border); color: var(--text); }
 </style>
 </head>
 <body>
@@ -146,7 +158,8 @@ const NUMERIC_COLS = new Set(["Id","Min Salary","Max Salary"]);
 const CHECKLIST_FIELDS = ["Function","Job Level","Industry","Region","Salary Period"];
 const TEXT_FIELDS = ["Job Title","Company","Location"];
 
-const filters = { "Job Title":"", "Company":"", "Location":"", "Function":new Set(), "Job Level":new Set(), "Industry":new Set(), "Region":new Set(), "Salary Period":new Set(), dateFrom:"", dateTo:"" };
+const filters = { "Job Title":"", "Company":"", "Location":"", "Function":new Set(), "Job Level":new Set(), "Industry":new Set(), "Region":new Set(), "Salary Period":new Set(), dateFrom:"", dateTo:"", titleIncludeDesc:false, titleExcept:[] };
+const hiddenIds = new Set();
 
 const JOB_LEVEL_ORDER = ["Support","Senior Support","Apprentices","Officer/Team Member","Team Leader/Supervisor or Senior Advisor/Officer","Manager","Senior Manager","Head of Function","Director","Chief Executive"];
 const SALARY_PERIOD_ORDER = ["year","month","week","day","hour"];
@@ -194,8 +207,18 @@ function buildSidebar() {
   const sb = document.getElementById("sidebar");
   let html = "";
   TEXT_FIELDS.forEach(field => {
-    const ph = field === "Job Title" ? "Search titles & descriptions..." : "Search " + field.toLowerCase() + "...";
-    html += "<details open><summary>" + field + "</summary><input type=\"text\" id=\"filter_" + field + "\" placeholder=\"" + ph + "\" oninput=\"handleTextFilter('" + field + "', this.value)\"></details>";
+    if (field === "Job Title") {
+      html += "<details open><summary>Job Title</summary>" +
+        "<input type=\"text\" id=\"filter_Job Title\" placeholder=\"Search job titles...\" oninput=\"handleTextFilter('Job Title', this.value)\">" +
+        "<label class=\"title-option\"><input type=\"checkbox\" id=\"filter_titleIncludeDesc\"" + (filters.titleIncludeDesc?" checked":"") + " onchange=\"filters.titleIncludeDesc=this.checked;applyFilters();\">Include search in description</label>" +
+        "<div class=\"except-label\">Except (exclude word from title)</div>" +
+        "<div id=\"titleExceptInputs\"></div>" +
+        "<span class=\"toggle-all\" onclick=\"addTitleExceptInput('')\">+ Add another</span>" +
+        "</details>";
+    } else {
+      const ph = "Search " + field.toLowerCase() + "...";
+      html += "<details open><summary>" + field + "</summary><input type=\"text\" id=\"filter_" + field + "\" placeholder=\"" + ph + "\" oninput=\"handleTextFilter('" + field + "', this.value)\"></details>";
+    }
   });
   CHECKLIST_FIELDS.forEach(field => {
     const values = getUniqueValues(field);
@@ -211,6 +234,58 @@ function buildSidebar() {
   html += "<button class=\"reset-btn\" onclick=\"resetFilters()\">Reset All Filters</button>";
   sb.innerHTML = html;
   CHECKLIST_FIELDS.forEach(field => { filters[field] = new Set(getUniqueValues(field)); });
+  // Restore except inputs from saved state (or start with one empty input)
+  const savedExcepts = (filters.titleExcept || []).slice();
+  filters.titleExcept = [];
+  if (savedExcepts.length === 0) addTitleExceptInput('');
+  else savedExcepts.forEach(v => addTitleExceptInput(v));
+  // Restore Job Title text input value
+  const titleInput = document.getElementById('filter_Job Title');
+  if (titleInput && filters['Job Title']) titleInput.value = filters['Job Title'];
+}
+
+function addTitleExceptInput(val) {
+  if (!filters.titleExcept) filters.titleExcept = [];
+  filters.titleExcept.push(val || '');
+  const container = document.getElementById('titleExceptInputs');
+  if (!container) return;
+  const row = document.createElement('div');
+  row.className = 'except-row';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = 'Exclude word...';
+  input.value = val || '';
+  let timer;
+  input.oninput = function() {
+    const i = Array.from(container.children).indexOf(row);
+    if (i >= 0) filters.titleExcept[i] = this.value.toLowerCase().trim();
+    clearTimeout(timer);
+    timer = setTimeout(applyFilters, 300);
+  };
+  const removeBtn = document.createElement('button');
+  removeBtn.className = 'except-remove';
+  removeBtn.textContent = '×';
+  removeBtn.title = 'Remove this exception';
+  removeBtn.onclick = function() {
+    const i = Array.from(container.children).indexOf(row);
+    if (i >= 0) filters.titleExcept.splice(i, 1);
+    row.remove();
+    if (container.children.length === 0) addTitleExceptInput('');
+    applyFilters();
+  };
+  row.appendChild(input);
+  row.appendChild(removeBtn);
+  container.appendChild(row);
+}
+
+function getStatsData() {
+  return filteredData.filter(r => !hiddenIds.has(r['Id']));
+}
+
+function toggleHidden(id) {
+  if (hiddenIds.has(id)) hiddenIds.delete(id);
+  else hiddenIds.add(id);
+  updateRecordCount(); updateStats(); updateCharts(); renderTable();
 }
 
 function toggleAll(field) {
@@ -238,6 +313,12 @@ function resetFilters() {
   filters.dateFrom = ''; filters.dateTo = '';
   const df = document.getElementById('filter_dateFrom'); const dt = document.getElementById('filter_dateTo');
   if (df) df.value = ''; if (dt) dt.value = '';
+  filters.titleIncludeDesc = false;
+  const cb = document.getElementById('filter_titleIncludeDesc'); if (cb) cb.checked = false;
+  filters.titleExcept = [];
+  const ec = document.getElementById('titleExceptInputs'); if (ec) ec.innerHTML = '';
+  addTitleExceptInput('');
+  hiddenIds.clear();
   applyFilters();
 }
 
@@ -249,8 +330,17 @@ function handleTextFilter(field, value) {
 
 function applyFilters() {
   const titleQ = filters['Job Title'], companyQ = filters['Company'], locationQ = filters['Location'];
+  const includeDesc = filters.titleIncludeDesc;
+  const excepts = (filters.titleExcept || []).filter(e => e && e.length > 0);
   filteredData = allData.filter(row => {
-    if (titleQ && !row._titleLower.includes(titleQ) && !row._descLower.includes(titleQ)) return false;
+    if (titleQ) {
+      const inTitle = row._titleLower.includes(titleQ);
+      const inDesc = includeDesc && row._descLower.includes(titleQ);
+      if (!inTitle && !inDesc) return false;
+    }
+    for (let i = 0; i < excepts.length; i++) {
+      if (row._titleLower.includes(excepts[i])) return false;
+    }
     if (companyQ && !row._companyLower.includes(companyQ)) return false;
     if (locationQ && !row._locationLower.includes(locationQ)) return false;
     if (filters['Function'].size && !filters['Function'].has(row['Function'])) return false;
@@ -299,7 +389,7 @@ function formatCurrency(val, period) {
 function updateStats() {
   const grid = document.getElementById('statsGrid');
   const groups = {};
-  filteredData.forEach(row => {
+  getStatsData().forEach(row => {
     const sp = row['Salary Period'] || 'unknown';
     if (!groups[sp]) groups[sp] = [];
     const val = Number(row['Min Salary']);
@@ -336,7 +426,7 @@ function updateStats() {
 // Table
 function renderTable() {
   const thead = document.getElementById('tableHead');
-  let headHtml = '<tr>';
+  let headHtml = '<tr><th class="action-cell"></th>';
   TABLE_COLUMNS.forEach(col => {
     const arrow = sortState.column === col ? (sortState.direction === 'asc' ? ' ▲' : ' ▼') : '';
     headHtml += `<th onclick="setSort('${col}')">${col}<span class="sort-arrow">${arrow}</span></th>`;
@@ -346,11 +436,21 @@ function renderTable() {
   const start = currentPage * pageSize, end = Math.min(start + pageSize, filteredData.length);
   const pageData = filteredData.slice(start, end);
   if (pageData.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="${TABLE_COLUMNS.length}" style="text-align:center;padding:40px;color:var(--text-muted);">No matching records</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${TABLE_COLUMNS.length + 1}" style="text-align:center;padding:40px;color:var(--text-muted);">No matching records</td></tr>`;
   } else {
     const fragment = document.createDocumentFragment();
     pageData.forEach(row => {
       const tr = document.createElement('tr');
+      const isHidden = hiddenIds.has(row['Id']);
+      if (isHidden) tr.className = 'row-hidden';
+      const tdAct = document.createElement('td');
+      tdAct.className = 'action-cell';
+      const hideBtn = document.createElement('button');
+      hideBtn.className = 'hide-btn';
+      hideBtn.textContent = isHidden ? 'Show' : 'Hide';
+      hideBtn.onclick = () => toggleHidden(row['Id']);
+      tdAct.appendChild(hideBtn);
+      tr.appendChild(tdAct);
       TABLE_COLUMNS.forEach(col => {
         const td = document.createElement('td');
         let val = row[col];
@@ -393,7 +493,12 @@ function goPage(p) {
   if (p >= 0 && p < tp) { currentPage = p; renderTable(); document.querySelector('.table-container').scrollIntoView({behavior:'smooth',block:'start'}); }
 }
 
-function updateRecordCount() { document.getElementById('recordCount').textContent = filteredData.length.toLocaleString() + ' records'; }
+function updateRecordCount() {
+  const total = filteredData.length;
+  const hiddenInView = filteredData.reduce((acc, r) => acc + (hiddenIds.has(r['Id']) ? 1 : 0), 0);
+  const txt = hiddenInView > 0 ? total.toLocaleString() + ' records · ' + hiddenInView + ' hidden' : total.toLocaleString() + ' records';
+  document.getElementById('recordCount').textContent = txt;
+}
 
 function updateChips() {
   const bar = document.getElementById('chipsBar');
@@ -423,10 +528,18 @@ function updateFilterCounts() {
       let pass = true;
       TEXT_FIELDS.forEach(tf => {
         const q = filters[tf]; if (!q) return;
-        if (tf === 'Job Title') { if (!row._titleLower.includes(q) && !row._descLower.includes(q)) pass = false; }
+        if (tf === 'Job Title') {
+          const inTitle = row._titleLower.includes(q);
+          const inDesc = filters.titleIncludeDesc && row._descLower.includes(q);
+          if (!inTitle && !inDesc) pass = false;
+        }
         else if (tf === 'Company') { if (!row._companyLower.includes(q)) pass = false; }
         else if (tf === 'Location') { if (!row._locationLower.includes(q)) pass = false; }
       });
+      const excepts = (filters.titleExcept || []).filter(e => e);
+      for (let i = 0; i < excepts.length; i++) {
+        if (row._titleLower.includes(excepts[i])) { pass = false; break; }
+      }
       CHECKLIST_FIELDS.forEach(cf => { if (cf === field) return; if (filters[cf].size && !filters[cf].has(row[cf])) pass = false; });
       if (filters.dateFrom && (row['Date']||'') < filters.dateFrom) pass = false;
       if (filters.dateTo && (row['Date']||'') > filters.dateTo) pass = false;
@@ -462,7 +575,7 @@ function getQuarter(dateStr) {
 }
 
 function updateCharts() {
-  const annual = filteredData.filter(r => r['Salary Period'] === 'year' && r['Min Salary'] > 0);
+  const annual = getStatsData().filter(r => r['Salary Period'] === 'year' && r['Min Salary'] > 0);
   updateTimelineChart(annual); updateFunctionChart(annual); updateLevelChart(annual); updateRegionChart(annual); updateDistributionChart(annual);
 }
 
